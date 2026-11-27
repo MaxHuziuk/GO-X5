@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"example.com/order-service/internal/order"
@@ -23,6 +24,7 @@ var allowedStatusTransitions = map[order.Status]map[order.Status]struct{}{
 
 type OrderService struct {
 	repository order.Repository
+	statusMu   sync.Mutex
 }
 
 func NewOrderService(repository order.Repository) *OrderService {
@@ -67,6 +69,9 @@ func (s *OrderService) List(ctx context.Context) ([]order.Order, error) {
 }
 
 func (s *OrderService) UpdateStatus(ctx context.Context, id int64, status order.Status) (order.Order, error) {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+
 	value, err := s.repository.GetByID(ctx, id)
 	if err != nil {
 		return order.Order{}, err
