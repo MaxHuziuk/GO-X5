@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -71,6 +72,10 @@ func TestCreateOrderInvalidInput(t *testing.T) {
 		items []order.Item
 	}{
 		{"no items", nil},
+		{"total price overflow", []order.Item{
+			{Name: "Keyboard", Quantity: 1, Price: math.MaxInt64},
+			{Name: "Mouse", Quantity: 1, Price: 1},
+		}},
 		{"empty name", []order.Item{{Name: "", Quantity: 1, Price: 500}}},
 		{"blank name", []order.Item{{Name: "  ", Quantity: 1, Price: 500}}},
 		{"zero quantity", []order.Item{{Name: "Mouse", Quantity: 0, Price: 500}}},
