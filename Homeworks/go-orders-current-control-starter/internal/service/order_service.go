@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -32,8 +33,6 @@ func NewOrderService(repository order.Repository) *OrderService {
 }
 
 func (s *OrderService) Create(ctx context.Context, input order.CreateOrderInput) (order.Order, error) {
-	// TODO: validate input, calculate total, set initial status and history,
-	// then save the order through the repository interface.
 
 	if len(input.Items) == 0 {
 		return order.Order{}, order.ErrInvalidOrder
@@ -44,7 +43,12 @@ func (s *OrderService) Create(ctx context.Context, input order.CreateOrderInput)
 		if strings.TrimSpace(item.Name) == "" || item.Price <= 0 || item.Quantity <= 0 {
 			return order.Order{}, order.ErrInvalidOrder
 		}
-		total += item.Price * int64(item.Quantity)
+
+		quantity := int64(item.Quantity)
+		if item.Price > (math.MaxInt64-total)/quantity {
+			return order.Order{}, order.ErrInvalidOrder
+		}
+		total += item.Price * quantity
 	}
 
 	currentTime := time.Now()
