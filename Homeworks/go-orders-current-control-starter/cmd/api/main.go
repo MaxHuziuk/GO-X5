@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -24,19 +25,23 @@ import (
 // @description REST API for managing orders.
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-
-	databaseURL := os.Getenv("DATABASE_URL")
-	if databaseURL == "" {
-		logger.Error("DATABASE_URL is required")
+	if err := run(context.Background(), logger); err != nil {
+		logger.Error("service stopped", "error", err)
 		os.Exit(1)
 	}
+}
 
-	pingCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+func run(ctx context.Context, logger *slog.Logger) error {
+	databaseURL := os.Getenv("DATABASE_URL")
+	if databaseURL == "" {
+		return errors.New("DATABASE_URL is required")
+	}
+
+	pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	db, err := sqlx.ConnectContext(pingCtx, "pgx", databaseURL)
 	cancel()
 	if err != nil {
-		logger.Error("failed to connect to PostgreSQL", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("failed to connect to PostgreSQL: %w", err)
 	}
 	defer db.Close()
 
@@ -58,11 +63,7 @@ func main() {
 		Handler: router,
 	}
 
-	if err := runHTTPServer(server, logger); err != nil {
-		logger.Error("HTTP server stopped", "error", err)
-		_ = db.Close()
-		os.Exit(1)
-	}
+	return runHTTPServer(ctx, server, logger)
 }
 
 func envOrDefault(key, fallback string) string {
@@ -72,8 +73,8 @@ func envOrDefault(key, fallback string) string {
 	return fallback
 }
 
-func runHTTPServer(server *http.Server, logger *slog.Logger) error {
-	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+func runHTTPServer(ctx context.Context, server *http.Server, logger *slog.Logger) error {
+	signalCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	serverErr := make(chan error, 1)
