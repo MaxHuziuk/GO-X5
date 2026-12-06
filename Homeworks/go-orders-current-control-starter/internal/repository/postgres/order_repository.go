@@ -179,10 +179,7 @@ func (r *OrderRepository) Update(ctx context.Context, value order.Order) (order.
 	if len(value.History) == 0 {
 		return order.Order{}, fmt.Errorf("update order %d: missing status history", value.ID)
 	}
-	change := value.History[len(value.History)-1]
-	if change.Status != value.Status {
-		return order.Order{}, fmt.Errorf("update order %d: status and history do not match", value.ID)
-	}
+	changedAt := value.History[len(value.History)-1].ChangedAt
 
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
@@ -206,7 +203,7 @@ func (r *OrderRepository) Update(ctx context.Context, value order.Order) (order.
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO order_status_history (order_id, status, changed_at)
 		VALUES ($1, $2, $3)
-	`, value.ID, change.Status, change.ChangedAt); err != nil {
+	`, value.ID, value.Status, changedAt); err != nil {
 		return order.Order{}, fmt.Errorf("insert order %d status history: %w", value.ID, err)
 	}
 

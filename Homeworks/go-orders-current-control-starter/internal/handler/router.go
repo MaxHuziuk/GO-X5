@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"example.com/order-service/internal/order"
 	"github.com/go-chi/chi/v5"
@@ -33,6 +34,7 @@ func NewRouter(service OrderService, logger *slog.Logger) http.Handler {
 	router.Use(middleware.RequestID)
 	router.Use(requestLoggingMiddleware(logger))
 	router.Use(recoveryMiddleware(logger))
+	router.Use(requestDeadlineMiddleware(3 * time.Second))
 
 	router.Get("/health", h.health)
 	router.Route("/api/v1/orders", func(r chi.Router) {

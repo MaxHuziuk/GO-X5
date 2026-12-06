@@ -2,14 +2,17 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	_ "example.com/order-service/docs"
 	"example.com/order-service/internal/handler"
-	"example.com/order-service/internal/repository/memory"
+	"example.com/order-service/internal/repository/postgres"
 	"example.com/order-service/internal/service"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -43,7 +46,7 @@ func main() {
 
 	logger.Info("connected to PostgreSQL")
 
-	repository := memory.NewOrderRepository()
+	repository := postgres.NewOrderRepository(db)
 	orderService := service.NewOrderService(repository)
 	router := handler.NewRouter(orderService, logger)
 
@@ -55,8 +58,9 @@ func main() {
 		Handler: router,
 	}
 
-	if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		logger.Error("HTTP server stopped", slog.String("error", err.Error()))
+	if err := runHTTPServer(server, logger); err != nil {
+		logger.Error("HTTP server stopped", "error", err)
+		_ = db.Close()
 		os.Exit(1)
 	}
 }
@@ -66,4 +70,36 @@ func envOrDefault(key, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func runHTTPServer(server *http.Server, logger *slog.Logger) error {
+	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	serverErr := make(chan error, 1)
+	go func() {
+		serverErr <- server.ListenAndServe()
+	}()
+
+	select {
+	case err := <-serverErr:
+		return err
+	case <-signalCtx.Done():
+		stop()
+	}
+
+	logger.Info("shutting down HTTP server")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		_ = server.Close()
+		return err
+	}
+
+	if err := <-serverErr; !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	logger.Info("HTTP server stopped")
+	return nil
 }
