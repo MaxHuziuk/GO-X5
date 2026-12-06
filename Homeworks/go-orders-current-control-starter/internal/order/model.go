@@ -19,15 +19,15 @@ type Item struct {
 
 type StatusChange struct {
 	Status    Status    `json:"status"`
-	ChangedAt time.Time `json:"changed_at"`
+	ChangedAt time.Time `json:"changed_at" db:"changed_at"`
 }
 
 type Order struct {
 	ID         int64          `json:"id"`
 	Items      []Item         `json:"items"`
-	TotalPrice int64          `json:"total_price"`
+	TotalPrice int64          `json:"total_price" db:"total_price"`
 	Status     Status         `json:"status"`
-	CreatedAt  time.Time      `json:"created_at"`
+	CreatedAt  time.Time      `json:"created_at" db:"created_at"`
 	History    []StatusChange `json:"-"`
 }
 
