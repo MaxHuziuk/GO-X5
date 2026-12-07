@@ -6,11 +6,38 @@
 
 ### Запуск
 
-Для запуска по этой инструкции нужны Go 1.25 или новее, Docker и Goose. Команды выполняются из каталога проекта, в котором находятся `go.mod` и `migrations`.
+После клонирования перейдите в `Homeworks/go-orders-current-control-starter`.
 
-#### Настройка окружения
+#### Запуск через Docker Compose
 
-При первом запуске скопируйте `.env.example` в `.env`. Укажите локальный пароль PostgreSQL и два разных пароля для учётных записей `demo_reader` и `demo_writer`. Сгенерируйте отдельный секрет JWT командой `openssl rand -hex 32` и сохраните результат в `JWT_SECRET`.
+Для демонстрационного запуска нужен запущенный Docker с командой `docker compose` и свободный локальный порт `8081`. Compose соберёт API и сервис расчёта стоимости, поднимет PostgreSQL и применит миграции.
+
+```bash
+docker compose up --build -d --wait
+docker compose ps -a
+```
+
+- [Проверка доступности API](http://127.0.0.1:8081/health)
+- [Swagger UI](http://127.0.0.1:8081/swagger/index.html)
+
+При запуске без `.env` доступны демонстрационные логины.
+
+| Логин | Пароль | Права |
+|---|---|---|
+| `demo_reader` | `demoReaderPassword` | Чтение заказов |
+| `demo_writer` | `demoWriterPassword` | Чтение, создание и смена статуса |
+
+Compose генерирует ключ JWT при каждом старте API, если `JWT_SECRET` пуст. В этом режиме после перезапуска войдите заново. Чтобы задать свои пароли и ключ для Compose, заполните `.env` по инструкции ниже. PostgreSQL устанавливает пароль при создании тома. При повторном запуске с тем же томом используйте пароль, выбранный при его создании.
+
+#### Настройка окружения и ручной запуск
+
+Для ручного запуска нужны Go 1.25 или новее, Docker и Goose. Скопируйте шаблон настроек.
+
+```bash
+cp .env.example .env
+```
+
+Заполните `POSTGRES_PASSWORD`, используя латинские буквы и цифры для готовых строк подключения. Задайте два разных пароля в `AUTH_READER_PASSWORD` и `AUTH_WRITER_PASSWORD`. Сгенерируйте секрет командой `openssl rand -hex 32` и сохраните его в `JWT_SECRET`.
 
 Для запуска API вручную загрузите настройки из `.env` в текущем терминале.
 
@@ -22,7 +49,7 @@ set +a
 
 #### 1. Запуск PostgreSQL
 
-Пароль для этого примера должен состоять из латинских букв и цифр, чтобы строку подключения можно было собрать без URL-кодирования.
+Для подключения с компьютера освободите локальный порт `5433`.
 
 ```bash
 docker run -d --name orders-postgres \
@@ -62,23 +89,15 @@ go run ./cmd/api
 
 Для штатной остановки нажмите `Ctrl+C`. Сервер прекращает принимать новые подключения, ждёт завершения активных запросов до пяти секунд и закрывает пул соединений с PostgreSQL.
 
-#### Запуск через Docker Compose
-
-Compose читает `.env`, поднимает PostgreSQL и сервис расчёта стоимости, применяет миграции и запускает API на порту `8081`. API ждёт успешного завершения миграций и готовности сервиса `pricing`.
-
-```bash
-docker compose up --build -d --wait
-docker compose ps -a
-```
-
 | Переменная | Назначение | Значение по умолчанию |
 |---|---|---|
-| `DATABASE_URL` | Строка подключения к PostgreSQL для сервиса | Обязательная переменная |
+| `POSTGRES_PASSWORD` | Пароль PostgreSQL | `ordersLocalDemoDb` в Compose |
+| `DATABASE_URL` | Строка подключения к PostgreSQL для сервиса | Compose задаёт адрес `db:5432`. При ручном запуске переменная обязательна |
 | `HTTP_ADDR` | Адрес HTTP-сервера | `:8080` |
 | `TEST_DATABASE_URL` | Строка подключения к отдельной тестовой базе | Тесты, которым нужен PostgreSQL, пропускаются, если переменная не задана |
-| `JWT_SECRET` | Секрет подписи JWT длиной от 32 байт | Обязательная переменная |
-| `AUTH_READER_PASSWORD` | Пароль учётной записи `demo_reader` | Обязательная переменная |
-| `AUTH_WRITER_PASSWORD` | Пароль учётной записи `demo_writer` | Обязательная переменная |
+| `JWT_SECRET` | Секрет подписи JWT длиной от 32 байт | Compose генерирует ключ. При ручном запуске переменная обязательна |
+| `AUTH_READER_PASSWORD` | Пароль учётной записи `demo_reader` | `demoReaderPassword` в Compose |
+| `AUTH_WRITER_PASSWORD` | Пароль учётной записи `demo_writer` | `demoWriterPassword` в Compose |
 | `PRICING_GRPC_ADDR` | Адрес gRPC-сервиса расчёта стоимости | При ручном запуске используется локальный расчёт, в Compose задано `pricing:50051` |
 
 ### Принцип работы
@@ -131,11 +150,16 @@ protoc --go_out=paths=source_relative:. --go-grpc_out=paths=source_relative:. in
 
 ### Пример работы с API
 
-Войдите как `demo_writer` и скопируйте `access_token` из ответа. При запуске через Compose укажите порт `8081` в `API_URL`. В этом примере пароль состоит из букв и цифр, чтобы его можно было поместить в JSON напрямую.
+Войдите как `demo_writer` и скопируйте `access_token` из ответа. Если вы создали `.env`, команда загрузит пароль из него. В примере `API_URL` указывает на порт Compose. При ручном запуске укажите порт из `HTTP_ADDR`. Для этого примера с `curl` используйте пароль из букв и цифр.
 
 ```bash
-API_URL='http://localhost:8080'
-printf '{"username":"demo_writer","password":"%s"}' "$AUTH_WRITER_PASSWORD" |
+if [ -f .env ]; then
+  set -a
+  source .env
+  set +a
+fi
+API_URL='http://127.0.0.1:8081'
+printf '{"username":"demo_writer","password":"%s"}' "${AUTH_WRITER_PASSWORD:-demoWriterPassword}" |
   curl -fsS -H 'Content-Type: application/json' --data-binary @- "$API_URL/api/v1/auth/login"
 ```
 
@@ -188,7 +212,7 @@ curl -i -H "Authorization: Bearer $TOKEN" "$API_URL/api/v1/orders/$ORDER_ID/hist
 
 ### Проверка проекта
 
-Для API-тестов заказов и интеграционных тестов репозитория создайте отдельную БД в локальном контейнере и примените к ней миграции.
+Для API-тестов заказов и интеграционных тестов репозитория используйте контейнер `orders-postgres` из инструкции ручного запуска PostgreSQL. Загрузите `.env` в терминал, создайте отдельную БД и примените к ней миграции.
 
 ```bash
 docker exec orders-postgres createdb -U orders orders_test
