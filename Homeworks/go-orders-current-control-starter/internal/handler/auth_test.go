@@ -15,7 +15,7 @@ func TestLoginErrors(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, response.Code)
 
 	response = sendRequest(router, http.MethodPost, "/api/v1/auth/login",
-		`{"username":"writer","password":"wrong-password"}`, "")
+		`{"username":"demo_writer","password":"wrong-password"}`, "")
 	require.Equal(t, http.StatusUnauthorized, response.Code)
 	require.JSONEq(t, `{"error":"invalid username or password","code":"UNAUTHORIZED"}`, response.Body.String())
 }
@@ -33,8 +33,8 @@ func TestOrdersRequireAccessToken(t *testing.T) {
 
 func TestReaderCanOnlyReadOrders(t *testing.T) {
 	router := newTestRouter(t)
-	readerToken := loginToken(t, router, "reader", readerPassword)
-	writerToken := loginToken(t, router, "writer", writerPassword)
+	readerToken := loginToken(t, router, "demo_reader", readerPassword)
+	writerToken := loginToken(t, router, "demo_writer", writerPassword)
 	created := createOrder(t, router, writerToken)
 	path := fmt.Sprintf("/api/v1/orders/%d", created.ID)
 

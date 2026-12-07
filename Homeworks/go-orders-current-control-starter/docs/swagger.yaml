@@ -9,8 +9,10 @@ definitions:
   handler.loginInput:
     properties:
       password:
+        example: YOUR_READER_PASSWORD
         type: string
       username:
+        example: demo_reader
         type: string
     type: object
   handler.loginResponse:
@@ -85,6 +87,7 @@ paths:
     post:
       consumes:
       - application/json
+      description: Use demo_reader with AUTH_READER_PASSWORD or demo_writer with AUTH_WRITER_PASSWORD.
       parameters:
       - description: Login credentials
         in: body

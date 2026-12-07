@@ -11,10 +11,14 @@ var ErrInvalidCredentials = errors.New("invalid username or password")
 
 const maxPasswordBytes = 72
 
+type account struct {
+	passwordHash []byte
+	role         Role
+}
+
 type Service struct {
-	tokens     *TokenService
-	readerHash []byte
-	writerHash []byte
+	tokens   *TokenService
+	accounts map[string]account
 }
 
 func NewService(secret, readerPassword, writerPassword string) (*Service, error) {
@@ -38,7 +42,13 @@ func NewService(secret, readerPassword, writerPassword string) (*Service, error)
 		return nil, fmt.Errorf("configure writer password: %w", err)
 	}
 
-	return &Service{tokens: tokens, readerHash: readerHash, writerHash: writerHash}, nil
+	return &Service{
+		tokens: tokens,
+		accounts: map[string]account{
+			"demo_reader": {passwordHash: readerHash, role: RoleReader},
+			"demo_writer": {passwordHash: writerHash, role: RoleWriter},
+		},
+	}, nil
 }
 
 func (s *Service) Login(username, password string) (string, error) {
@@ -46,17 +56,15 @@ func (s *Service) Login(username, password string) (string, error) {
 		return "", ErrInvalidCredentials
 	}
 
-	role := RoleReader
-	hash := s.readerHash
-	if username == string(RoleWriter) {
-		role = RoleWriter
-		hash = s.writerHash
-	}
-
-	if bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil || username != string(role) {
+	user, ok := s.accounts[username]
+	if !ok {
 		return "", ErrInvalidCredentials
 	}
-	return s.tokens.Issue(username, role)
+
+	if bcrypt.CompareHashAndPassword(user.passwordHash, []byte(password)) != nil {
+		return "", ErrInvalidCredentials
+	}
+	return s.tokens.Issue(username, user.role)
 }
 
 func (s *Service) Verify(rawToken string) (*Claims, error) {

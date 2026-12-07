@@ -12,20 +12,30 @@ func TestLogin(t *testing.T) {
 	service, err := auth.NewService(strings.Repeat("x", 32), "reader-password", "writer-password")
 	require.NoError(t, err)
 
-	for _, role := range []auth.Role{auth.RoleReader, auth.RoleWriter} {
-		username := string(role)
-		rawToken, err := service.Login(username, username+"-password")
-		require.NoError(t, err)
-		claims, err := service.Verify(rawToken)
-		require.NoError(t, err)
-		require.Equal(t, username, claims.Subject)
-		require.Equal(t, role, claims.Role)
+	for _, credentials := range []struct {
+		username string
+		password string
+		role     auth.Role
+	}{
+		{"demo_reader", "reader-password", auth.RoleReader},
+		{"demo_writer", "writer-password", auth.RoleWriter},
+	} {
+		t.Run(credentials.username, func(t *testing.T) {
+			rawToken, err := service.Login(credentials.username, credentials.password)
+			require.NoError(t, err)
+			claims, err := service.Verify(rawToken)
+			require.NoError(t, err)
+			require.Equal(t, credentials.username, claims.Subject)
+			require.Equal(t, credentials.role, claims.Role)
+		})
 	}
 
 	for _, credentials := range [][2]string{
 		{"unknown", "reader-password"},
-		{"writer", "reader-password"},
-		{"reader", strings.Repeat("x", 73)},
+		{"reader", "reader-password"},
+		{"writer", "writer-password"},
+		{"demo_writer", "reader-password"},
+		{"demo_reader", strings.Repeat("x", 73)},
 	} {
 		_, err := service.Login(credentials[0], credentials[1])
 		require.ErrorIs(t, err, auth.ErrInvalidCredentials)

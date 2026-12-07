@@ -17,6 +17,7 @@ const docTemplate = `{
     "paths": {
         "/api/v1/auth/login": {
             "post": {
+                "description": "Use demo_reader with AUTH_READER_PASSWORD or demo_writer with AUTH_WRITER_PASSWORD.",
                 "consumes": [
                     "application/json"
                 ],
@@ -420,10 +421,12 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "password": {
-                    "type": "string"
+                    "type": "string",
+                    "example": "YOUR_READER_PASSWORD"
                 },
                 "username": {
-                    "type": "string"
+                    "type": "string",
+                    "example": "demo_reader"
                 }
             }
         },

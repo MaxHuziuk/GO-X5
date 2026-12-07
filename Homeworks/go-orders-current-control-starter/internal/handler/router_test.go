@@ -90,7 +90,7 @@ func TestHealth(t *testing.T) {
 
 func TestOrderFlow(t *testing.T) {
 	router := newTestRouter(t)
-	token := loginToken(t, router, "writer", writerPassword)
+	token := loginToken(t, router, "demo_writer", writerPassword)
 
 	response := sendRequest(router, http.MethodGet, "/api/v1/orders", "", token)
 	require.Equal(t, http.StatusOK, response.Code)
@@ -140,7 +140,7 @@ func TestOrderFlow(t *testing.T) {
 
 func TestOrderErrors(t *testing.T) {
 	router := newTestRouter(t)
-	token := loginToken(t, router, "writer", writerPassword)
+	token := loginToken(t, router, "demo_writer", writerPassword)
 	created := createOrder(t, router, token)
 	statusPath := fmt.Sprintf("/api/v1/orders/%d/status", created.ID)
 
@@ -180,7 +180,7 @@ func TestOrderErrors(t *testing.T) {
 
 func TestConcurrentStatusUpdates(t *testing.T) {
 	router := newTestRouter(t)
-	token := loginToken(t, router, "writer", writerPassword)
+	token := loginToken(t, router, "demo_writer", writerPassword)
 	created := createOrder(t, router, token)
 	path := fmt.Sprintf("/api/v1/orders/%d", created.ID)
 

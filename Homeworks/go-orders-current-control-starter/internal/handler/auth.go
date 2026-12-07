@@ -8,8 +8,8 @@ import (
 )
 
 type loginInput struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Username string `json:"username" example:"demo_reader"`
+	Password string `json:"password" example:"YOUR_READER_PASSWORD"`
 }
 
 type loginResponse struct {
@@ -18,6 +18,7 @@ type loginResponse struct {
 }
 
 // @Summary Sign in and issue an access token
+// @Description Use demo_reader with AUTH_READER_PASSWORD or demo_writer with AUTH_WRITER_PASSWORD.
 // @Tags Auth
 // @Accept json
 // @Produce json

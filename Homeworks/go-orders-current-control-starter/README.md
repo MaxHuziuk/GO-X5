@@ -10,7 +10,7 @@
 
 #### Настройка окружения
 
-При первом запуске скопируйте `.env.example` в `.env`. Укажите локальный пароль PostgreSQL и два разных пароля для учётных записей `reader` и `writer`. Сгенерируйте отдельный секрет JWT командой `openssl rand -hex 32` и сохраните результат в `JWT_SECRET`.
+При первом запуске скопируйте `.env.example` в `.env`. Укажите локальный пароль PostgreSQL и два разных пароля для учётных записей `demo_reader` и `demo_writer`. Сгенерируйте отдельный секрет JWT командой `openssl rand -hex 32` и сохраните результат в `JWT_SECRET`.
 
 Для запуска API вручную загрузите настройки из `.env` в текущем терминале.
 
@@ -77,8 +77,8 @@ docker compose ps -a
 | `HTTP_ADDR` | Адрес HTTP-сервера | `:8080` |
 | `TEST_DATABASE_URL` | Строка подключения к отдельной интеграционной базе | Интеграционные тесты пропускаются, если переменная не задана |
 | `JWT_SECRET` | Секрет подписи JWT длиной от 32 байт | Обязательная переменная |
-| `AUTH_READER_PASSWORD` | Пароль учётной записи `reader` | Обязательная переменная |
-| `AUTH_WRITER_PASSWORD` | Пароль учётной записи `writer` | Обязательная переменная |
+| `AUTH_READER_PASSWORD` | Пароль учётной записи `demo_reader` | Обязательная переменная |
+| `AUTH_WRITER_PASSWORD` | Пароль учётной записи `demo_writer` | Обязательная переменная |
 | `PRICING_GRPC_ADDR` | Адрес gRPC-сервиса расчёта стоимости | При ручном запуске используется локальный расчёт, в Compose задано `pricing:50051` |
 
 ### Принцип работы
@@ -114,6 +114,11 @@ protoc --go_out=paths=source_relative:. --go-grpc_out=paths=source_relative:. in
 
 Маршруты заказов требуют JWT в заголовке `Authorization: Bearer <токен>`. Роль `reader` разрешает чтение, а `writer` — чтение, создание заказов и изменение статуса. Токен действует один час.
 
+| Имя для входа | Роль в JWT | Переменная с паролем |
+|---|---|---|
+| `demo_reader` | `reader` | `AUTH_READER_PASSWORD` |
+| `demo_writer` | `writer` | `AUTH_WRITER_PASSWORD` |
+
 | Метод | Путь | Назначение | Успешный ответ |
 |---|---|---|---|
 | `GET` | `/health` | Проверка доступности сервиса | `200 OK` |
@@ -126,11 +131,11 @@ protoc --go_out=paths=source_relative:. --go-grpc_out=paths=source_relative:. in
 
 ### Пример работы с API
 
-Войдите как `writer` и скопируйте `access_token` из ответа. При запуске через Compose укажите порт `8081` в `API_URL`. В этом примере пароль состоит из букв и цифр, чтобы его можно было поместить в JSON напрямую.
+Войдите как `demo_writer` и скопируйте `access_token` из ответа. При запуске через Compose укажите порт `8081` в `API_URL`. В этом примере пароль состоит из букв и цифр, чтобы его можно было поместить в JSON напрямую.
 
 ```bash
 API_URL='http://localhost:8080'
-printf '{"username":"writer","password":"%s"}' "$AUTH_WRITER_PASSWORD" |
+printf '{"username":"demo_writer","password":"%s"}' "$AUTH_WRITER_PASSWORD" |
   curl -fsS -H 'Content-Type: application/json' --data-binary @- "$API_URL/api/v1/auth/login"
 ```
 
