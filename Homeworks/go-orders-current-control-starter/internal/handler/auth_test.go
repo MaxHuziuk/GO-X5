@@ -9,7 +9,7 @@ import (
 )
 
 func TestLoginErrors(t *testing.T) {
-	router := newTestRouter(t)
+	router := newTestRouter(t, nil)
 
 	response := sendRequest(router, http.MethodPost, "/api/v1/auth/login", `{`, "")
 	require.Equal(t, http.StatusBadRequest, response.Code)
@@ -21,7 +21,7 @@ func TestLoginErrors(t *testing.T) {
 }
 
 func TestOrdersRequireAccessToken(t *testing.T) {
-	router := newTestRouter(t)
+	router := newTestRouter(t, nil)
 
 	for _, token := range []string{"", "invalid-token"} {
 		response := sendRequest(router, http.MethodGet, "/api/v1/orders", "", token)
@@ -32,10 +32,10 @@ func TestOrdersRequireAccessToken(t *testing.T) {
 }
 
 func TestReaderCanOnlyReadOrders(t *testing.T) {
-	router := newTestRouter(t)
+	router, db := newPostgresTestRouter(t)
 	readerToken := loginToken(t, router, "demo_reader", readerPassword)
 	writerToken := loginToken(t, router, "demo_writer", writerPassword)
-	created := createOrder(t, router, writerToken)
+	created := createOrder(t, router, db, writerToken)
 	path := fmt.Sprintf("/api/v1/orders/%d", created.ID)
 
 	response := sendRequest(router, http.MethodGet, path, "", readerToken)

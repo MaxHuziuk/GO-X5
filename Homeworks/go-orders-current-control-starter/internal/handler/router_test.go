@@ -1,20 +1,25 @@
 package handler_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"example.com/order-service/internal/auth"
 	"example.com/order-service/internal/handler"
 	"example.com/order-service/internal/order"
-	"example.com/order-service/internal/repository/memory"
+	"example.com/order-service/internal/repository/postgres"
 	"example.com/order-service/internal/service"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,14 +28,32 @@ const (
 	writerPassword = "test-writer-password"
 )
 
-func newTestRouter(t *testing.T) http.Handler {
+func newTestRouter(t *testing.T, orderService handler.OrderService) http.Handler {
 	t.Helper()
 
 	authentication, err := auth.NewService(strings.Repeat("x", 32), readerPassword, writerPassword)
 	require.NoError(t, err)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	repo := memory.NewOrderRepository()
-	return handler.NewRouter(service.NewOrderService(repo), authentication, logger)
+	return handler.NewRouter(orderService, authentication, logger)
+}
+
+func newPostgresTestRouter(t *testing.T) (http.Handler, *sqlx.DB) {
+	t.Helper()
+
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	db, err := sqlx.ConnectContext(ctx, "pgx", dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, db.Close())
+	})
+	return newTestRouter(t, service.NewOrderService(postgres.NewOrderRepository(db))), db
 }
 
 func sendRequest(router http.Handler, method, path, body, token string) *httptest.ResponseRecorder {
@@ -66,7 +89,7 @@ func loginToken(t *testing.T, router http.Handler, username, password string) st
 	return body.AccessToken
 }
 
-func createOrder(t *testing.T, router http.Handler, token string) order.Order {
+func createOrder(t *testing.T, router http.Handler, db *sqlx.DB, token string) order.Order {
 	t.Helper()
 
 	response := sendRequest(router, http.MethodPost, "/api/v1/orders",
@@ -77,11 +100,24 @@ func createOrder(t *testing.T, router http.Handler, token string) order.Order {
 	var created order.Order
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &created))
 	require.Positive(t, created.ID)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		for _, query := range []string{
+			"DELETE FROM order_status_history WHERE order_id = $1",
+			"DELETE FROM order_items WHERE order_id = $1",
+			"DELETE FROM orders WHERE id = $1",
+		} {
+			_, err := db.ExecContext(ctx, query, created.ID)
+			require.NoError(t, err)
+		}
+	})
 	return created
 }
 
 func TestHealth(t *testing.T) {
-	response := sendRequest(newTestRouter(t), http.MethodGet, "/health", "", "")
+	response := sendRequest(newTestRouter(t, nil), http.MethodGet, "/health", "", "")
 
 	require.Equal(t, http.StatusOK, response.Code)
 	require.Equal(t, "application/json", response.Header().Get("Content-Type"))
@@ -89,14 +125,16 @@ func TestHealth(t *testing.T) {
 }
 
 func TestOrderFlow(t *testing.T) {
-	router := newTestRouter(t)
+	router, db := newPostgresTestRouter(t)
 	token := loginToken(t, router, "demo_writer", writerPassword)
 
 	response := sendRequest(router, http.MethodGet, "/api/v1/orders", "", token)
 	require.Equal(t, http.StatusOK, response.Code)
-	require.JSONEq(t, `[]`, response.Body.String())
+	var orders []order.Order
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &orders))
+	require.NotNil(t, orders)
 
-	created := createOrder(t, router, token)
+	created := createOrder(t, router, db, token)
 	require.Equal(t, order.StatusNew, created.Status)
 	require.Equal(t, int64(1000), created.TotalPrice)
 	require.Equal(t, []order.Item{{Name: "Keyboard", Quantity: 2, Price: 500}}, created.Items)
@@ -109,6 +147,8 @@ func TestOrderFlow(t *testing.T) {
 
 	var got order.Order
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
+	require.WithinDuration(t, created.CreatedAt, got.CreatedAt, time.Microsecond)
+	created.CreatedAt = got.CreatedAt
 	require.Equal(t, created, got)
 
 	response = sendRequest(router, http.MethodPatch, path+"/status", `{"status":"processing"}`, token)
@@ -122,9 +162,8 @@ func TestOrderFlow(t *testing.T) {
 	response = sendRequest(router, http.MethodGet, "/api/v1/orders", "", token)
 	require.Equal(t, http.StatusOK, response.Code)
 
-	var orders []order.Order
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &orders))
-	require.Equal(t, []order.Order{updated}, orders)
+	require.Contains(t, orders, updated)
 
 	response = sendRequest(router, http.MethodGet, path+"/history", "", token)
 	require.Equal(t, http.StatusOK, response.Code)
@@ -139,9 +178,9 @@ func TestOrderFlow(t *testing.T) {
 }
 
 func TestOrderErrors(t *testing.T) {
-	router := newTestRouter(t)
+	router, db := newPostgresTestRouter(t)
 	token := loginToken(t, router, "demo_writer", writerPassword)
-	created := createOrder(t, router, token)
+	created := createOrder(t, router, db, token)
 	statusPath := fmt.Sprintf("/api/v1/orders/%d/status", created.ID)
 
 	tests := []struct {
@@ -156,7 +195,7 @@ func TestOrderErrors(t *testing.T) {
 		{"extra JSON", http.MethodPost, "/api/v1/orders", `{"items":[]} {}`, http.StatusBadRequest, "INVALID_JSON"},
 		{"empty order", http.MethodPost, "/api/v1/orders", `{"items":[]}`, http.StatusBadRequest, "INVALID_ORDER"},
 		{"invalid ID", http.MethodGet, "/api/v1/orders/abc", "", http.StatusBadRequest, "INVALID_ID"},
-		{"order not found", http.MethodGet, "/api/v1/orders/999", "", http.StatusNotFound, "ORDER_NOT_FOUND"},
+		{"order not found", http.MethodGet, "/api/v1/orders/-1", "", http.StatusNotFound, "ORDER_NOT_FOUND"},
 		{"invalid status", http.MethodPatch, statusPath, `{"status":"unknown"}`, http.StatusBadRequest, "INVALID_STATUS"},
 		{"invalid transition", http.MethodPatch, statusPath, `{"status":"completed"}`, http.StatusConflict, "INVALID_STATUS_TRANSITION"},
 	}
@@ -179,9 +218,9 @@ func TestOrderErrors(t *testing.T) {
 }
 
 func TestConcurrentStatusUpdates(t *testing.T) {
-	router := newTestRouter(t)
+	router, db := newPostgresTestRouter(t)
 	token := loginToken(t, router, "demo_writer", writerPassword)
-	created := createOrder(t, router, token)
+	created := createOrder(t, router, db, token)
 	path := fmt.Sprintf("/api/v1/orders/%d", created.ID)
 
 	start := make(chan struct{})
