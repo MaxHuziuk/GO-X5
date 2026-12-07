@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"example.com/order-service/internal/auth"
 	"example.com/order-service/internal/order"
 )
 
@@ -15,6 +16,8 @@ const (
 	codeOrderNotFound           = "ORDER_NOT_FOUND"
 	codeInvalidStatusTransition = "INVALID_STATUS_TRANSITION"
 	codeInternalError           = "INTERNAL_ERROR"
+	codeUnauthorized            = "UNAUTHORIZED"
+	codeForbidden               = "FORBIDDEN"
 
 	messageInvalidJSON             = "invalid JSON"
 	messageInvalidOrderID          = "invalid order id"
@@ -25,6 +28,8 @@ var (
 	errInvalidOrderID = errors.New("invalid order id")
 	errInvalidJSON    = errors.New("invalid JSON")
 	errRequestPanic   = errors.New("panic during request")
+	errUnauthorized   = errors.New("invalid or missing access token")
+	errForbidden      = errors.New("insufficient permissions")
 )
 
 func writeError(w http.ResponseWriter, err error) {
@@ -60,6 +65,21 @@ func writeError(w http.ResponseWriter, err error) {
 		status = http.StatusBadRequest
 		code = codeInvalidJSON
 		message = errInvalidJSON.Error()
+
+	case errors.Is(err, auth.ErrInvalidCredentials):
+		status = http.StatusUnauthorized
+		code = codeUnauthorized
+		message = auth.ErrInvalidCredentials.Error()
+
+	case errors.Is(err, errUnauthorized):
+		status = http.StatusUnauthorized
+		code = codeUnauthorized
+		message = errUnauthorized.Error()
+
+	case errors.Is(err, errForbidden):
+		status = http.StatusForbidden
+		code = codeForbidden
+		message = errForbidden.Error()
 
 	default:
 		status = http.StatusInternalServerError

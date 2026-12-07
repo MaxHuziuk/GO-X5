@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -44,6 +45,9 @@ func TestRunPortInUse(t *testing.T) {
 
 	t.Setenv("DATABASE_URL", dsn)
 	t.Setenv("HTTP_ADDR", listener.Addr().String())
+	t.Setenv("JWT_SECRET", strings.Repeat("x", 32))
+	t.Setenv("AUTH_READER_PASSWORD", "test-reader-password")
+	t.Setenv("AUTH_WRITER_PASSWORD", "test-writer-password")
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	err = run(context.Background(), logger)

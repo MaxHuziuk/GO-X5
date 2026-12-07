@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package orders.pricing.v1;
+
+option go_package = "example.com/order-service/internal/pricing";
+
+service PricingService {
+  rpc CalculateTotal(CalculateTotalRequest) returns (CalculateTotalResponse);
+}
+
+message LineItem {
+  int64 quantity = 1;
+  int64 price = 2;
+}
+
+message CalculateTotalRequest {
+  repeated LineItem items = 1;
+}
+
+message CalculateTotalResponse {
+  int64 total_price = 1;
+}

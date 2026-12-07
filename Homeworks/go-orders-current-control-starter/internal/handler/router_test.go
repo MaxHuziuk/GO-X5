@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"example.com/order-service/internal/auth"
 	"example.com/order-service/internal/handler"
 	"example.com/order-service/internal/order"
 	"example.com/order-service/internal/repository/memory"
@@ -17,16 +18,28 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func newTestRouter() http.Handler {
+const (
+	readerPassword = "test-reader-password"
+	writerPassword = "test-writer-password"
+)
+
+func newTestRouter(t *testing.T) http.Handler {
+	t.Helper()
+
+	authentication, err := auth.NewService(strings.Repeat("x", 32), readerPassword, writerPassword)
+	require.NoError(t, err)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	repo := memory.NewOrderRepository()
-	return handler.NewRouter(service.NewOrderService(repo), logger)
+	return handler.NewRouter(service.NewOrderService(repo), authentication, logger)
 }
 
-func sendRequest(router http.Handler, method, path, body string) *httptest.ResponseRecorder {
+func sendRequest(router http.Handler, method, path, body, token string) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
 	if body != "" {
 		request.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
 	}
 
 	response := httptest.NewRecorder()
@@ -34,11 +47,30 @@ func sendRequest(router http.Handler, method, path, body string) *httptest.Respo
 	return response
 }
 
-func createOrder(t *testing.T, router http.Handler) order.Order {
+func loginToken(t *testing.T, router http.Handler, username, password string) string {
+	t.Helper()
+
+	credentials, err := json.Marshal(map[string]string{"username": username, "password": password})
+	require.NoError(t, err)
+	response := sendRequest(router, http.MethodPost, "/api/v1/auth/login", string(credentials), "")
+	require.Equal(t, http.StatusOK, response.Code, "%s", response.Body.String())
+	require.Equal(t, "no-store", response.Header().Get("Cache-Control"))
+
+	var body struct {
+		AccessToken string `json:"access_token"`
+		TokenType   string `json:"token_type"`
+	}
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+	require.NotEmpty(t, body.AccessToken)
+	require.Equal(t, "Bearer", body.TokenType)
+	return body.AccessToken
+}
+
+func createOrder(t *testing.T, router http.Handler, token string) order.Order {
 	t.Helper()
 
 	response := sendRequest(router, http.MethodPost, "/api/v1/orders",
-		`{"items":[{"name":"Keyboard","quantity":2,"price":500}]}`)
+		`{"items":[{"name":"Keyboard","quantity":2,"price":500}]}`, token)
 	require.Equal(t, http.StatusCreated, response.Code, "%s", response.Body.String())
 	require.Equal(t, "application/json", response.Header().Get("Content-Type"))
 
@@ -49,7 +81,7 @@ func createOrder(t *testing.T, router http.Handler) order.Order {
 }
 
 func TestHealth(t *testing.T) {
-	response := sendRequest(newTestRouter(), http.MethodGet, "/health", "")
+	response := sendRequest(newTestRouter(t), http.MethodGet, "/health", "", "")
 
 	require.Equal(t, http.StatusOK, response.Code)
 	require.Equal(t, "application/json", response.Header().Get("Content-Type"))
@@ -57,20 +89,21 @@ func TestHealth(t *testing.T) {
 }
 
 func TestOrderFlow(t *testing.T) {
-	router := newTestRouter()
+	router := newTestRouter(t)
+	token := loginToken(t, router, "writer", writerPassword)
 
-	response := sendRequest(router, http.MethodGet, "/api/v1/orders", "")
+	response := sendRequest(router, http.MethodGet, "/api/v1/orders", "", token)
 	require.Equal(t, http.StatusOK, response.Code)
 	require.JSONEq(t, `[]`, response.Body.String())
 
-	created := createOrder(t, router)
+	created := createOrder(t, router, token)
 	require.Equal(t, order.StatusNew, created.Status)
 	require.Equal(t, int64(1000), created.TotalPrice)
 	require.Equal(t, []order.Item{{Name: "Keyboard", Quantity: 2, Price: 500}}, created.Items)
 	require.False(t, created.CreatedAt.IsZero())
 
 	path := fmt.Sprintf("/api/v1/orders/%d", created.ID)
-	response = sendRequest(router, http.MethodGet, path, "")
+	response = sendRequest(router, http.MethodGet, path, "", token)
 	require.Equal(t, http.StatusOK, response.Code)
 	require.NotContains(t, response.Body.String(), `"history"`)
 
@@ -78,7 +111,7 @@ func TestOrderFlow(t *testing.T) {
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &got))
 	require.Equal(t, created, got)
 
-	response = sendRequest(router, http.MethodPatch, path+"/status", `{"status":"processing"}`)
+	response = sendRequest(router, http.MethodPatch, path+"/status", `{"status":"processing"}`, token)
 	require.Equal(t, http.StatusOK, response.Code)
 
 	var updated order.Order
@@ -86,14 +119,14 @@ func TestOrderFlow(t *testing.T) {
 	created.Status = order.StatusProcessing
 	require.Equal(t, created, updated)
 
-	response = sendRequest(router, http.MethodGet, "/api/v1/orders", "")
+	response = sendRequest(router, http.MethodGet, "/api/v1/orders", "", token)
 	require.Equal(t, http.StatusOK, response.Code)
 
 	var orders []order.Order
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &orders))
 	require.Equal(t, []order.Order{updated}, orders)
 
-	response = sendRequest(router, http.MethodGet, path+"/history", "")
+	response = sendRequest(router, http.MethodGet, path+"/history", "", token)
 	require.Equal(t, http.StatusOK, response.Code)
 
 	var history []order.StatusChange
@@ -106,8 +139,9 @@ func TestOrderFlow(t *testing.T) {
 }
 
 func TestOrderErrors(t *testing.T) {
-	router := newTestRouter()
-	created := createOrder(t, router)
+	router := newTestRouter(t)
+	token := loginToken(t, router, "writer", writerPassword)
+	created := createOrder(t, router, token)
 	statusPath := fmt.Sprintf("/api/v1/orders/%d/status", created.ID)
 
 	tests := []struct {
@@ -129,7 +163,7 @@ func TestOrderErrors(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			response := sendRequest(router, test.method, test.path, test.body)
+			response := sendRequest(router, test.method, test.path, test.body, token)
 			require.Equal(t, test.status, response.Code)
 			require.Equal(t, "application/json", response.Header().Get("Content-Type"))
 
@@ -145,8 +179,9 @@ func TestOrderErrors(t *testing.T) {
 }
 
 func TestConcurrentStatusUpdates(t *testing.T) {
-	router := newTestRouter()
-	created := createOrder(t, router)
+	router := newTestRouter(t)
+	token := loginToken(t, router, "writer", writerPassword)
+	created := createOrder(t, router, token)
 	path := fmt.Sprintf("/api/v1/orders/%d", created.ID)
 
 	start := make(chan struct{})
@@ -154,7 +189,7 @@ func TestConcurrentStatusUpdates(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		go func() {
 			<-start
-			response := sendRequest(router, http.MethodPatch, path+"/status", `{"status":"processing"}`)
+			response := sendRequest(router, http.MethodPatch, path+"/status", `{"status":"processing"}`, token)
 			statusCodes <- response.Code
 		}()
 	}
@@ -162,7 +197,7 @@ func TestConcurrentStatusUpdates(t *testing.T) {
 
 	require.ElementsMatch(t, []int{http.StatusOK, http.StatusConflict}, []int{<-statusCodes, <-statusCodes})
 
-	response := sendRequest(router, http.MethodGet, path+"/history", "")
+	response := sendRequest(router, http.MethodGet, path+"/history", "", token)
 	require.Equal(t, http.StatusOK, response.Code)
 
 	var history []order.StatusChange

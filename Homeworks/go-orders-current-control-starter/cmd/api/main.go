@@ -12,17 +12,25 @@ import (
 	"time"
 
 	_ "example.com/order-service/docs"
+	"example.com/order-service/internal/auth"
 	"example.com/order-service/internal/handler"
+	"example.com/order-service/internal/pricing"
 	"example.com/order-service/internal/repository/postgres"
 	"example.com/order-service/internal/service"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/jmoiron/sqlx"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 // @title Orders API
 // @version 1.0
 // @description REST API for managing orders.
+// @securityDefinitions.apikey BearerAuth
+// @in header
+// @name Authorization
+// @description Enter Bearer followed by the access token.
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if err := run(context.Background(), logger); err != nil {
@@ -51,9 +59,28 @@ func run(ctx context.Context, logger *slog.Logger) error {
 
 	logger.Info("connected to PostgreSQL")
 
+	authentication, err := auth.NewService(
+		os.Getenv("JWT_SECRET"),
+		os.Getenv("AUTH_READER_PASSWORD"),
+		os.Getenv("AUTH_WRITER_PASSWORD"),
+	)
+	if err != nil {
+		return fmt.Errorf("configure authentication: %w", err)
+	}
+
 	repository := postgres.NewOrderRepository(db)
-	orderService := service.NewOrderService(repository)
-	router := handler.NewRouter(orderService, logger)
+	var calculator pricing.Calculator = pricing.LocalCalculator{}
+	if pricingAddress := os.Getenv("PRICING_GRPC_ADDR"); pricingAddress != "" {
+		connection, err := grpc.NewClient(pricingAddress, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err != nil {
+			return fmt.Errorf("configure pricing client: %w", err)
+		}
+		defer connection.Close()
+		calculator = pricing.NewGRPCCalculator(connection)
+		logger.Info("using gRPC pricing", "address", pricingAddress)
+	}
+	orderService := service.NewOrderServiceWithCalculator(repository, calculator)
+	router := handler.NewRouter(orderService, authentication, logger)
 
 	address := envOrDefault("HTTP_ADDR", ":8080")
 	logger.Info("starting HTTP server", slog.String("address", address))

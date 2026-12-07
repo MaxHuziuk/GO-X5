@@ -2,12 +2,12 @@ package service
 
 import (
 	"context"
-	"math"
 	"strings"
 	"sync"
 	"time"
 
 	"example.com/order-service/internal/order"
+	"example.com/order-service/internal/pricing"
 )
 
 var allowedStatusTransitions = map[order.Status]map[order.Status]struct{}{
@@ -25,11 +25,16 @@ var allowedStatusTransitions = map[order.Status]map[order.Status]struct{}{
 
 type OrderService struct {
 	repository order.Repository
+	calculator pricing.Calculator
 	statusMu   sync.Mutex
 }
 
 func NewOrderService(repository order.Repository) *OrderService {
-	return &OrderService{repository: repository}
+	return NewOrderServiceWithCalculator(repository, pricing.LocalCalculator{})
+}
+
+func NewOrderServiceWithCalculator(repository order.Repository, calculator pricing.Calculator) *OrderService {
+	return &OrderService{repository: repository, calculator: calculator}
 }
 
 func (s *OrderService) Create(ctx context.Context, input order.CreateOrderInput) (order.Order, error) {
@@ -38,17 +43,17 @@ func (s *OrderService) Create(ctx context.Context, input order.CreateOrderInput)
 		return order.Order{}, order.ErrInvalidOrder
 	}
 
-	total := int64(0)
+	prices := make([]pricing.Item, 0, len(input.Items))
 	for _, item := range input.Items {
-		if strings.TrimSpace(item.Name) == "" || item.Price <= 0 || item.Quantity <= 0 {
+		if strings.TrimSpace(item.Name) == "" {
 			return order.Order{}, order.ErrInvalidOrder
 		}
+		prices = append(prices, pricing.Item{Quantity: int64(item.Quantity), Price: item.Price})
+	}
 
-		quantity := int64(item.Quantity)
-		if item.Price > (math.MaxInt64-total)/quantity {
-			return order.Order{}, order.ErrInvalidOrder
-		}
-		total += item.Price * quantity
+	total, err := s.calculator.Total(ctx, prices)
+	if err != nil {
+		return order.Order{}, err
 	}
 
 	currentTime := time.Now()

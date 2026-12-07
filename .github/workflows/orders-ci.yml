@@ -52,8 +52,10 @@ jobs:
       - name: Apply migrations
         run: go run github.com/pressly/goose/v3/cmd/goose@v3.24.1 -dir migrations postgres "$TEST_DATABASE_URL" up
 
-      - name: Run tests
-        run: go test -count=1 ./...
+      - name: Run tests and check coverage
+        run: |
+          go test -count=1 -coverprofile=coverage.out ./...
+          go tool cover -func=coverage.out | awk '/^total:/ { print; found = 1; if ($NF + 0 < 80) exit 1 } END { if (!found) exit 1 }'
 
       - name: Check for data races
         run: go test -race -count=1 ./...

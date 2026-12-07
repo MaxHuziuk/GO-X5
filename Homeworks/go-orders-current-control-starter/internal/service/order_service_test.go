@@ -2,11 +2,13 @@ package service_test
 
 import (
 	"context"
+	"errors"
 	"math"
 	"testing"
 	"time"
 
 	"example.com/order-service/internal/order"
+	"example.com/order-service/internal/pricing"
 	"example.com/order-service/internal/service"
 	"github.com/stretchr/testify/require"
 )
@@ -19,6 +21,12 @@ type testRepository struct {
 	created     bool
 	updated     order.Order
 	updateCalls int
+}
+
+type testCalculator func(context.Context, []pricing.Item) (int64, error)
+
+func (calculate testCalculator) Total(ctx context.Context, items []pricing.Item) (int64, error) {
+	return calculate(ctx, items)
 }
 
 func (r *testRepository) Create(_ context.Context, value order.Order) (order.Order, error) {
@@ -64,6 +72,22 @@ func TestCreateOrder(t *testing.T) {
 	require.Len(t, got.History, 1)
 	require.Equal(t, order.StatusNew, got.History[0].Status)
 	require.Equal(t, got.CreatedAt, got.History[0].ChangedAt)
+}
+
+func TestCreateOrderWithPricingError(t *testing.T) {
+	repo := &testRepository{}
+	pricingError := errors.New("pricing unavailable")
+	calculator := testCalculator(func(ctx context.Context, items []pricing.Item) (int64, error) {
+		require.Equal(t, []pricing.Item{{Quantity: 2, Price: 500}}, items)
+		return 0, pricingError
+	})
+	s := service.NewOrderServiceWithCalculator(repo, calculator)
+
+	_, err := s.Create(context.Background(), order.CreateOrderInput{
+		Items: []order.Item{{Name: "Keyboard", Quantity: 2, Price: 500}},
+	})
+	require.ErrorIs(t, err, pricingError)
+	require.False(t, repo.created)
 }
 
 func TestCreateOrderInvalidInput(t *testing.T) {
